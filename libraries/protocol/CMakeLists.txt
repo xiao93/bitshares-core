@@ -27,6 +27,7 @@ list(APPEND SOURCES account.cpp
                     market.cpp
                     credit_offer.cpp
                     perpetual.cpp
+                    oracle.cpp
                     liquidity_pool.cpp
                     samet_fund.cpp
                     ticket.cpp

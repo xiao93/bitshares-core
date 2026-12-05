@@ -8,6 +8,7 @@
 #include "../common/database_fixture.hpp"
 
 #include <graphene/chain/hardfork.hpp>
+#include <graphene/chain/oracle_object.hpp>
 #include <graphene/chain/perpetual_object.hpp>
 #include <graphene/app/database_api.hpp>
 
@@ -43,16 +44,60 @@ void standard_market_fields( perpetual_market_create_operation& op, bool tight =
    op.maker_fee_ppm = 0;
    op.taker_fee_ppm = 0;
    op.insurance_fee_share_ppm = PERPETUAL_RECOMMENDED_INSURANCE_SHARE_PPM;
+   op.impact_notional = 100;
+   op.premium_sample_blocks = 1;
 }
 
-const asset_object& make_index( database_fixture& f, const account_object& publisher, int64_t core_per_sat )
+struct made_index
+{
+   asset_id_type asset;
+   oracle_feed_id_type feed;
+};
+
+made_index make_index( database_fixture& f, const account_object& publisher, int64_t core_per_sat )
 {
    const auto& usd = f.create_bitasset( "USDBIT", publisher.get_id() );
-   f.update_feed_producers( usd, { publisher.get_id() } );
-   price_feed feed;
-   feed.settlement_price = asset( 1, usd.get_id() ) / asset( core_per_sat, asset_id_type() );
-   f.publish_feed( usd, publisher, feed );
-   return usd;
+   const asset_id_type usd_id = usd.get_id();
+
+   oracle_publisher_create_operation pub;
+   pub.publisher = publisher.get_id();
+   pub.url = "test";
+   push_op( f, pub );
+
+   oracle_feed_create_operation feed;
+   feed.issuer = publisher.get_id();
+   feed.symbol = "USDBIT-CORE";
+   feed.base_asset = usd_id;
+   feed.quote_asset = asset_id_type();
+   feed.min_publishers = 1;
+   feed.max_staleness_sec = 30;
+   const oracle_feed_id_type feed_id( push_op( f, feed ).get<object_id_type>() );
+
+   oracle_publish_batch_operation batch;
+   batch.publisher = publisher.get_id();
+   oracle_quote_input quote;
+   quote.feed = feed_id;
+   quote.quote_price = asset( core_per_sat * 1000000 ) / asset( 1000000, usd_id );
+   quote.conf_ppm = 0;
+   quote.source_ts = f.db.head_block_time();
+   batch.quotes.push_back( quote );
+   push_op( f, batch );
+   f.generate_block();
+   return { usd_id, feed_id };
+}
+
+void publish_index( database_fixture& f, account_id_type publisher, oracle_feed_id_type feed,
+                    asset_id_type unit, int64_t core_per_million )
+{
+   oracle_publish_batch_operation batch;
+   batch.publisher = publisher;
+   oracle_quote_input quote;
+   quote.feed = feed;
+   quote.quote_price = asset( core_per_million ) / asset( 1000000, unit );
+   quote.conf_ppm = 0;
+   quote.source_ts = f.db.head_block_time();
+   batch.quotes.push_back( quote );
+   push_op( f, batch );
 }
 
 } // namespace
@@ -67,7 +112,7 @@ BOOST_AUTO_TEST_CASE( perpetual_hardfork_gate )
    op.issuer = sam_id;
    op.symbol = "USD-PERP";
    op.margin_asset = asset_id_type();
-   op.index_asset = asset_id_type( 1 );
+   op.index_feed = oracle_feed_id_type( 1 );
    standard_market_fields( op );
    BOOST_REQUIRE_THROW( push_op( *this, op ), fc::exception );
 } FC_LOG_AND_RETHROW() }
@@ -81,19 +126,20 @@ BOOST_AUTO_TEST_CASE( perpetual_match_funding_and_supply )
    fund( alice, asset( 1000 * GRAPHENE_BLOCKCHAIN_PRECISION ) );
    fund( bob, asset( 1000 * GRAPHENE_BLOCKCHAIN_PRECISION ) );
    upgrade_to_lifetime_member( sam_id );
-   const auto& usd = make_index( *this, sam, 5 );
+   const auto idx = make_index( *this, sam, 5 );
+   const asset_id_type usd = idx.asset;
 
    perpetual_market_create_operation create;
    create.issuer = sam_id;
    create.symbol = "USD-PERP";
    create.margin_asset = asset_id_type();
-   create.index_asset = usd.get_id();
+   create.index_feed = idx.feed;
    standard_market_fields( create );
+   create.max_funding_rate_ppm = 8000;
    const auto market_id = push_op( *this, create ).get<object_id_type>();
    const auto& market = db.get<perpetual_market_object>( market_id );
    BOOST_CHECK( market.index_valid );
-   BOOST_CHECK_EQUAL( market.mark_price.base.amount.value, 5 );
-   BOOST_CHECK_EQUAL( market.mark_price.quote.amount.value, 1 );
+   BOOST_CHECK_EQUAL( market.mark_price.base.amount.value * 1, market.mark_price.quote.amount.value * 5 );
 
    perpetual_margin_deposit_operation dep;
    dep.account = bob_id;
@@ -104,7 +150,7 @@ BOOST_AUTO_TEST_CASE( perpetual_match_funding_and_supply )
    bid.account = alice_id;
    bid.market = market.id;
    bid.is_bid = true;
-   bid.limit_price = asset( 5 ) / asset( 1, usd.get_id() );
+   bid.limit_price = asset( 5 ) / asset( 1, usd );
    bid.size = 1000;
    bid.isolated = true;
    bid.isolated_collateral = 1000;
@@ -142,12 +188,12 @@ BOOST_AUTO_TEST_CASE( perpetual_match_funding_and_supply )
    BOOST_CHECK_EQUAL( alice_pos->collateral.value, 1000 );
 
    perpetual_order_create_operation skew_bid = bid;
-   skew_bid.limit_price = asset( 505 ) / asset( 100, usd.get_id() );
+   skew_bid.limit_price = asset( 54 ) / asset( 10, usd );
    skew_bid.size = 10;
    skew_bid.isolated_collateral = 100;
    push_op( *this, skew_bid );
    perpetual_order_create_operation skew_ask = ask;
-   skew_ask.limit_price = asset( 51 ) / asset( 10, usd.get_id() );
+   skew_ask.limit_price = asset( 11 ) / asset( 2, usd );
    skew_ask.size = 10;
    push_op( *this, skew_ask );
 
@@ -155,6 +201,7 @@ BOOST_AUTO_TEST_CASE( perpetual_match_funding_and_supply )
 
    const auto& market_after = db.get<perpetual_market_object>( market_id );
    BOOST_CHECK( market_after.index_valid );
+   BOOST_CHECK( market_after.premium_ema_ppm > 0 );
    BOOST_CHECK( market_after.mark_price > market_after.index_price );
 
    int64_t net_size = 0;
@@ -181,8 +228,41 @@ BOOST_AUTO_TEST_CASE( perpetual_match_funding_and_supply )
    // funding interval, so the long is not required to finish ahead of the posted margin.
    const int64_t long_gain = long_collateral - 1000;
    const int64_t short_gain = short_upnl_cash - 20000;
-   BOOST_CHECK( long_gain != 0 );
-   BOOST_CHECK_EQUAL( long_gain + short_gain + market_after.insurance_fund.value, 0 );
+   BOOST_CHECK_EQUAL( long_gain + short_gain + market_after.insurance_fund.value
+                      + market_after.funding_pool.value, 0 );
+   BOOST_CHECK( market_after.cum_funding_hi != 0 || market_after.cum_funding_lo != 0 );
+
+   perpetual_order_create_operation touch_ask;
+   touch_ask.account = alice_id;
+   touch_ask.market = market.id;
+   touch_ask.is_bid = false;
+   touch_ask.reduce_only = true;
+   touch_ask.isolated = true;
+   touch_ask.limit_price = asset( 549 ) / asset( 100, usd );
+   touch_ask.size = 1;
+   touch_ask.expiration = db.head_block_time() + 3600;
+   push_op( *this, touch_ask );
+
+   perpetual_order_create_operation touch_bid;
+   touch_bid.account = bob_id;
+   touch_bid.market = market.id;
+   touch_bid.is_bid = true;
+   touch_bid.reduce_only = true;
+   touch_bid.limit_price = asset( 541 ) / asset( 100, usd );
+   touch_bid.size = 1;
+   touch_bid.expiration = touch_ask.expiration;
+   push_op( *this, touch_bid );
+
+   const auto& funded = db.get<perpetual_market_object>( market_id );
+   int64_t long_after = 0;
+   for( const auto& pos : db.get_index_type<perpetual_position_index>().indices() )
+      if( pos.size > 0 )
+         long_after = pos.collateral.value;
+   const int64_t short_after = db.get_index_type<perpetual_cross_margin_index>().indices().begin()->balance.value;
+   BOOST_CHECK_EQUAL( ( long_after - long_collateral ) + ( short_after - short_upnl_cash )
+                      + ( funded.funding_pool.value - market_after.funding_pool.value ), 0 );
+   BOOST_CHECK( long_after != long_collateral );
+   BOOST_CHECK_EQUAL( funded.funding_pool.value, 0 );
 } FC_LOG_AND_RETHROW() }
 
 BOOST_AUTO_TEST_CASE( perpetual_vault_shares )
@@ -234,13 +314,14 @@ BOOST_AUTO_TEST_CASE( perpetual_oracle_staleness )
    fund( sam, asset( 1000 * GRAPHENE_BLOCKCHAIN_PRECISION ) );
    fund( alice, asset( 1000 * GRAPHENE_BLOCKCHAIN_PRECISION ) );
    upgrade_to_lifetime_member( sam_id );
-   const auto& usd = make_index( *this, sam, 5 );
+   const auto idx = make_index( *this, sam, 5 );
+   const asset_id_type usd = idx.asset;
 
    perpetual_market_create_operation create;
    create.issuer = sam_id;
    create.symbol = "USD-PERP";
    create.margin_asset = asset_id_type();
-   create.index_asset = usd.get_id();
+   create.index_feed = idx.feed;
    standard_market_fields( create );
    const auto market_id = push_op( *this, create ).get<object_id_type>();
 
@@ -250,7 +331,7 @@ BOOST_AUTO_TEST_CASE( perpetual_oracle_staleness )
    bid.account = alice_id;
    bid.market = market_id;
    bid.is_bid = true;
-   bid.limit_price = asset( 5 ) / asset( 1, usd.get_id() );
+   bid.limit_price = asset( 5 ) / asset( 1, usd );
    bid.size = 10;
    bid.isolated = true;
    bid.isolated_collateral = 100;
@@ -268,13 +349,14 @@ BOOST_AUTO_TEST_CASE( perpetual_liquidation_adl )
    fund( alice, asset( 1000 * GRAPHENE_BLOCKCHAIN_PRECISION ) );
    fund( bob, asset( 1000 * GRAPHENE_BLOCKCHAIN_PRECISION ) );
    upgrade_to_lifetime_member( sam_id );
-   const auto& usd = make_index( *this, sam, 5 );
+   const auto idx = make_index( *this, sam, 5 );
+   const asset_id_type usd = idx.asset;
 
    perpetual_market_create_operation create;
    create.issuer = sam_id;
    create.symbol = "USD-PERP";
    create.margin_asset = asset_id_type();
-   create.index_asset = usd.get_id();
+   create.index_feed = idx.feed;
    standard_market_fields( create, true );
    create.funding_interval_sec = 3600;
    const auto market_id = push_op( *this, create ).get<object_id_type>();
@@ -288,7 +370,7 @@ BOOST_AUTO_TEST_CASE( perpetual_liquidation_adl )
    bid.account = alice_id;
    bid.market = market_id;
    bid.is_bid = true;
-   bid.limit_price = asset( 5 ) / asset( 1, usd.get_id() );
+   bid.limit_price = asset( 5 ) / asset( 1, usd );
    bid.size = 1000;
    bid.isolated = true;
    bid.isolated_collateral = 250;
@@ -304,9 +386,7 @@ BOOST_AUTO_TEST_CASE( perpetual_liquidation_adl )
    ask.expiration = bid.expiration;
    push_op( *this, ask );
 
-   price_feed crashed;
-   crashed.settlement_price = asset( 2, usd.get_id() ) / asset( 9 );
-   publish_feed( usd, sam, crashed );
+   publish_index( *this, sam_id, idx.feed, usd, 4500000 );
    generate_block();
 
    int64_t net = 0;
@@ -330,13 +410,13 @@ BOOST_AUTO_TEST_CASE( perpetual_hlp_and_api )
    fund( sam, asset( 1000 * GRAPHENE_BLOCKCHAIN_PRECISION ) );
    fund( alice, asset( 1000 * GRAPHENE_BLOCKCHAIN_PRECISION ) );
    upgrade_to_lifetime_member( sam_id );
-   const auto& usd = make_index( *this, sam, 5 );
+   const auto idx = make_index( *this, sam, 5 );
 
    perpetual_market_create_operation create;
    create.issuer = sam_id;
    create.symbol = "USD-PERP";
    create.margin_asset = asset_id_type();
-   create.index_asset = usd.get_id();
+   create.index_feed = idx.feed;
    standard_market_fields( create );
    create.funding_interval_sec = 3600;
    const auto market_id = push_op( *this, create ).get<object_id_type>();

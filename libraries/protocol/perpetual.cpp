@@ -71,7 +71,10 @@ void perpetual_market_create_operation::validate()const
 {
    FC_ASSERT( fee.amount >= 0 );
    validate_symbol( symbol );
-   FC_ASSERT( margin_asset != index_asset );
+   FC_ASSERT( impact_notional > 0 );
+   FC_ASSERT( premium_sample_blocks >= 1 && premium_sample_blocks <= 1000 );
+   if( close_margin_ppm != 0 )
+      FC_ASSERT( close_margin_ppm < maintenance_margin_ppm );
    FC_ASSERT( initial_margin_ppm > maintenance_margin_ppm, "Initial margin must exceed maintenance margin" );
    FC_ASSERT( initial_margin_ppm < PERPETUAL_PPM );
    FC_ASSERT( maintenance_margin_ppm > 0 );

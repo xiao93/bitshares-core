@@ -38,7 +38,7 @@ namespace graphene { namespace protocol {
    constexpr uint32_t PERPETUAL_RECOMMENDED_LIQUIDATION_FEE_PPM      = 10000;  ///< 1% of notional
    constexpr uint32_t PERPETUAL_RECOMMENDED_FUNDING_INTERVAL_SEC     = 3600;
    constexpr uint32_t PERPETUAL_RECOMMENDED_INTEREST_RATE_PPM_PER_8H = 100;    ///< 0.01% per 8h
-   constexpr uint32_t PERPETUAL_RECOMMENDED_MAX_FUNDING_RATE_PPM     = 5000;   ///< 0.50% per interval
+   constexpr uint32_t PERPETUAL_RECOMMENDED_MAX_FUNDING_RATE_PPM     = 40000;  ///< 4% large clamp, then divided by 8
    constexpr uint32_t PERPETUAL_RECOMMENDED_MARK_DEVIATION_PPM       = 100000; ///< 10% circuit breaker
    constexpr uint32_t PERPETUAL_RECOMMENDED_FUNDING_CLAMP_PPM        = 500;    ///< 0.05% interest clamp
    constexpr uint32_t PERPETUAL_RECOMMENDED_MAKER_FEE_PPM            = 200;    ///< 0.02%
@@ -64,7 +64,7 @@ namespace graphene { namespace protocol {
       uint32_t min_maintenance_margin_ppm   = 25000;   ///< Floor on maintenance margin
       uint32_t max_liquidation_fee_ppm      = 50000;
       uint32_t max_trade_fee_ppm            = 10000;
-      uint32_t max_funding_rate_ppm         = 10000;
+      uint32_t max_funding_rate_ppm         = 40000; ///< 4% large clamp, before the funding rate is divided by 8
       uint32_t max_mark_deviation_ppm       = 200000;
       uint32_t min_funding_interval_sec     = 5;       ///< One default block; recommended interval is 3600
       uint32_t max_interest_rate_ppm_per_8h = 10000;
@@ -85,7 +85,10 @@ namespace graphene { namespace protocol {
       account_id_type issuer;
       string          symbol;
       asset_id_type   margin_asset;     ///< Collateral and PnL asset
-      asset_id_type   index_asset;      ///< BitAsset whose witness/committee feed is the index
+      oracle_feed_id_type index_feed;   ///< Dedicated oracle feed. Not a bitasset settlement price.
+      uint64_t        impact_notional = 0;
+      uint32_t        close_margin_ppm = 0; ///< 0 means half of maintenance margin
+      uint16_t        premium_sample_blocks = 20;
       uint32_t        initial_margin_ppm = 0;
       uint32_t        maintenance_margin_ppm = 0;
       uint32_t        liquidation_fee_ppm = 0;
@@ -124,6 +127,8 @@ namespace graphene { namespace protocol {
       optional<uint32_t>            insurance_fee_share_ppm;
       optional<perpetual_vault_id_type> hlp_vault; ///< Protocol HLP that quotes and backstops this market
       optional<bool>                clear_hlp_vault;
+      optional<oracle_feed_id_type> cex_mark_feed;
+      optional<bool>            clear_cex_mark_feed;
       optional<bool>                halted;
 
       extensions_type extensions;
@@ -385,7 +390,8 @@ FC_REFLECT( graphene::protocol::perpetual_adl_operation::fee_params_t, )
 FC_REFLECT( graphene::protocol::perpetual_bankruptcy_operation::fee_params_t, )
 
 FC_REFLECT( graphene::protocol::perpetual_market_create_operation,
-            (fee)(issuer)(symbol)(margin_asset)(index_asset)
+            (fee)(issuer)(symbol)(margin_asset)(index_feed)(impact_notional)
+            (close_margin_ppm)(premium_sample_blocks)
             (initial_margin_ppm)(maintenance_margin_ppm)(liquidation_fee_ppm)
             (funding_interval_sec)(interest_rate_ppm_per_8h)(max_funding_rate_ppm)
             (mark_deviation_ppm)(funding_clamp_ppm)(maker_fee_ppm)(taker_fee_ppm)
@@ -395,7 +401,8 @@ FC_REFLECT( graphene::protocol::perpetual_market_update_operation,
             (initial_margin_ppm)(maintenance_margin_ppm)(liquidation_fee_ppm)
             (funding_interval_sec)(interest_rate_ppm_per_8h)(max_funding_rate_ppm)
             (mark_deviation_ppm)(funding_clamp_ppm)(maker_fee_ppm)(taker_fee_ppm)
-            (insurance_fee_share_ppm)(hlp_vault)(clear_hlp_vault)(halted)(extensions) )
+            (insurance_fee_share_ppm)(hlp_vault)(clear_hlp_vault)
+            (cex_mark_feed)(clear_cex_mark_feed)(halted)(extensions) )
 FC_REFLECT( graphene::protocol::perpetual_margin_deposit_operation,
             (fee)(account)(amount)(extensions) )
 FC_REFLECT( graphene::protocol::perpetual_margin_withdraw_operation,

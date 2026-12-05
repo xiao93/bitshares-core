@@ -389,6 +389,8 @@ GRAPHENE_DEFINE_IDS(protocol, protocol_ids, /*protocol objects are not prefixed*
                     /* 1.26.x */ (perpetual_cross_margin)
                     /* 1.27.x */ (perpetual_vault)
                     /* 1.28.x */ (perpetual_vault_share)
+                    /* 1.29.x */ (oracle_feed)
+                    /* 1.30.x */ (oracle_publisher)
                    )
 
 FC_REFLECT(graphene::protocol::public_key_type, (key_data))

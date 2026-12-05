@@ -1,0 +1,6 @@
+// Dedicated perpetual oracle (BSIP-0090). Activates before perp markets.
+// 2028-05-01 00:00:00 UTC. Shareholders set the final value.
+#ifndef HARDFORK_PERP_ORACLE_TIME
+#define HARDFORK_PERP_ORACLE_TIME (fc::time_point_sec( 1840752000 ))
+#define HARDFORK_PERP_ORACLE_PASSED(now) (now >= HARDFORK_PERP_ORACLE_TIME)
+#endif

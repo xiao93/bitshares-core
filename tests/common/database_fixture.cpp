@@ -665,7 +665,10 @@ void database_fixture_base::verify_asset_supplies( const database& db )
    for( const perpetual_vault_object& o : db.get_index_type<perpetual_vault_index>().indices() )
       total_balances[o.margin_asset] += o.cash;
    for( const perpetual_market_object& o : db.get_index_type<perpetual_market_index>().indices() )
+   {
       total_balances[o.margin_asset] += o.insurance_fund;
+      total_balances[o.margin_asset] += o.funding_pool;
+   }
 
    BOOST_CHECK_EQUAL( credit_offer_debts_in_offers.size(), credit_offer_debts_in_deals.size() );
    BOOST_CHECK_EQUAL( credit_offer_debts_in_offers.size(), credit_offer_debts_in_summs.size() );

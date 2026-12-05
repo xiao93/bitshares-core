@@ -10,6 +10,7 @@
 #include <graphene/chain/database.hpp>
 #include <graphene/chain/hardfork.hpp>
 #include <graphene/chain/is_authorized_asset.hpp>
+#include <graphene/chain/oracle_object.hpp>
 #include <graphene/chain/perpetual_engine.hpp>
 
 #include <fc/io/raw.hpp>
@@ -38,11 +39,8 @@ void_result perpetual_market_create_evaluator::do_evaluate( const perpetual_mark
    FC_ASSERT( idx.find( op.symbol ) == idx.end(), "Perpetual symbol already exists" );
 
    const asset_object& margin = op.margin_asset( d );
-   const asset_object& index = op.index_asset( d );
-   FC_ASSERT( index.is_market_issued(), "Index asset must be a bitasset with a witness or committee feed" );
-   FC_ASSERT( !index.bitasset_data( d ).is_prediction_market, "Prediction markets cannot be a perpetual index" );
-   FC_ASSERT( index.bitasset_data( d ).options.short_backing_asset == op.margin_asset,
-              "The index feed must be collateralized by the margin asset" );
+   const auto& feed = op.index_feed( d );
+   FC_ASSERT( feed.quote_asset == op.margin_asset, "The oracle quote asset must be the margin asset" );
    require_authorized( d, op.issuer, margin );
 
    perpetual_check_market_against_caps( perpetual_chain_options( d ),
@@ -60,7 +58,11 @@ object_id_type perpetual_market_create_evaluator::do_apply( const perpetual_mark
       m.owner = op.issuer;
       m.symbol = op.symbol;
       m.margin_asset = op.margin_asset;
-      m.index_asset = op.index_asset;
+      m.base_asset = op.index_feed( d ).base_asset;
+      m.index_feed = op.index_feed;
+      m.impact_notional = op.impact_notional;
+      m.close_margin_ppm = op.close_margin_ppm == 0 ? op.maintenance_margin_ppm / 2 : op.close_margin_ppm;
+      m.premium_sample_blocks = op.premium_sample_blocks;
       m.initial_margin_ppm = op.initial_margin_ppm;
       m.maintenance_margin_ppm = op.maintenance_margin_ppm;
       m.liquidation_fee_ppm = op.liquidation_fee_ppm;
@@ -106,6 +108,13 @@ void_result perpetual_market_update_evaluator::do_evaluate( const perpetual_mark
       FC_ASSERT( vault.is_protocol_hlp, "Only a protocol HLP vault can back a market" );
       FC_ASSERT( vault.margin_asset == _market->margin_asset, "HLP margin asset mismatch" );
    }
+   if( op.cex_mark_feed.valid() )
+   {
+      const auto& cex = (*op.cex_mark_feed)( d );
+      FC_ASSERT( cex.quote_asset == _market->margin_asset && cex.base_asset == _market->base_asset,
+                 "CEX mark feed must use the same base and quote assets" );
+   }
+   FC_ASSERT( !( op.cex_mark_feed.valid() && op.clear_cex_mark_feed.valid() && *op.clear_cex_mark_feed ) );
    return {};
 } FC_CAPTURE_AND_RETHROW( (op) ) }
 
@@ -126,6 +135,8 @@ void_result perpetual_market_update_evaluator::do_apply( const perpetual_market_
       if( op.insurance_fee_share_ppm.valid() ) m.insurance_fee_share_ppm = *op.insurance_fee_share_ppm;
       if( op.hlp_vault.valid() ) m.hlp_vault = *op.hlp_vault;
       if( op.clear_hlp_vault.valid() && *op.clear_hlp_vault ) m.hlp_vault.reset();
+      if( op.cex_mark_feed.valid() ) m.cex_mark_feed = *op.cex_mark_feed;
+      if( op.clear_cex_mark_feed.valid() && *op.clear_cex_mark_feed ) m.cex_mark_feed.reset();
       if( op.halted.valid() ) m.halted = *op.halted;
    } );
    return {};
@@ -194,6 +205,15 @@ void_result perpetual_margin_withdraw_evaluator::do_evaluate( const perpetual_ma
 void_result perpetual_margin_withdraw_evaluator::do_apply( const perpetual_margin_withdraw_operation& op )
 { try {
    database& d = db();
+   std::vector<perpetual_position_id_type> ids;
+   const auto& pidx = d.get_index_type<perpetual_position_index>().indices().get<by_perp_position_owner>();
+   const auto range = pidx.equal_range(
+         boost::make_tuple( uint8_t( perpetual_owner_account ), object_id_type( op.account ) ) );
+   for( auto it = range.first; it != range.second; ++it )
+      if( !it->isolated && it->market( d ).margin_asset == op.amount.asset_id )
+         ids.push_back( it->get_id() );
+   for( const auto id : ids )
+      perpetual_settle_funding( d, id( d ) );
    d.modify( *_margin, [&]( perpetual_cross_margin_object& m ) { m.balance -= op.amount.amount; } );
    d.adjust_balance( op.account, op.amount );
    return {};
@@ -205,7 +225,7 @@ void_result perpetual_order_create_evaluator::do_evaluate( const perpetual_order
    require_perpetual_hf( d );
    const auto& market = op.market( d );
    FC_ASSERT( op.limit_price.base.asset_id == market.margin_asset );
-   FC_ASSERT( op.limit_price.quote.asset_id == market.index_asset );
+   FC_ASSERT( op.limit_price.quote.asset_id == market.base_asset );
    FC_ASSERT( op.expiration <= d.head_block_time() + fc::seconds( 365 * 24 * 60 * 60 ),
               "Order expiration is too far in the future" );
    if( op.vault.valid() )

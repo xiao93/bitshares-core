@@ -214,6 +214,16 @@ namespace graphene { namespace protocol {
       : public hardfork_default_fee_helper<perpetual_adl_operation> {};
    template<> class fee_helper<perpetual_bankruptcy_operation>
       : public hardfork_default_fee_helper<perpetual_bankruptcy_operation> {};
+   template<> class fee_helper<oracle_publisher_create_operation>
+      : public hardfork_default_fee_helper<oracle_publisher_create_operation> {};
+   template<> class fee_helper<oracle_publisher_update_operation>
+      : public hardfork_default_fee_helper<oracle_publisher_update_operation> {};
+   template<> class fee_helper<oracle_feed_create_operation>
+      : public hardfork_default_fee_helper<oracle_feed_create_operation> {};
+   template<> class fee_helper<oracle_feed_update_operation>
+      : public hardfork_default_fee_helper<oracle_feed_update_operation> {};
+   template<> class fee_helper<oracle_publish_batch_operation>
+      : public hardfork_default_fee_helper<oracle_publish_batch_operation> {};
    /**
     *  @brief contains all of the parameters necessary to calculate the fee for any operation
     */

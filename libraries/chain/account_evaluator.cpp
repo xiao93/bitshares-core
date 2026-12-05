@@ -32,6 +32,7 @@
 #include <graphene/chain/internal_exceptions.hpp>
 #include <graphene/chain/special_authority_evaluation.hpp>
 #include <graphene/chain/special_authority_object.hpp>
+#include <graphene/chain/oracle_object.hpp>
 #include <graphene/chain/witness_object.hpp>
 #include <graphene/chain/worker_object.hpp>
 
@@ -110,6 +111,13 @@ void verify_account_votes( const database& db, const account_options& options )
                FC_ASSERT( approve_worker_idx.find( id ) != approve_worker_idx.end(),
                           "Can not vote for ${id} which does not exist.", ("id",id) );
                break;
+            case vote_id_type::oracle:
+            {
+               const auto& oracle_idx = db.get_index_type<oracle_publisher_index>().indices().get<by_oracle_vote>();
+               FC_ASSERT( oracle_idx.find(id) != oracle_idx.end(),
+                          "Can not vote for ${id} which does not exist.", ("id",id) );
+               break;
+            }
             default:
                FC_THROW( "Invalid Vote Type: ${id}", ("id", id) );
                break;

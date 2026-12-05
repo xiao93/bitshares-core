@@ -37,6 +37,7 @@
 #include <graphene/protocol/liquidity_pool.hpp>
 #include <graphene/protocol/market.hpp>
 #include <graphene/protocol/proposal.hpp>
+#include <graphene/protocol/oracle.hpp>
 #include <graphene/protocol/perpetual.hpp>
 #include <graphene/protocol/samet_fund.hpp>
 #include <graphene/protocol/ticket.hpp>
@@ -146,7 +147,12 @@ namespace graphene { namespace protocol {
             /* 89 */ perpetual_funding_operation,         // VIRTUAL
             /* 90 */ perpetual_liquidation_operation,     // VIRTUAL
             /* 91 */ perpetual_adl_operation,             // VIRTUAL
-            /* 92 */ perpetual_bankruptcy_operation       // VIRTUAL
+            /* 92 */ perpetual_bankruptcy_operation,      // VIRTUAL
+            /* 93 */ oracle_publisher_create_operation,
+            /* 94 */ oracle_publisher_update_operation,
+            /* 95 */ oracle_feed_create_operation,
+            /* 96 */ oracle_feed_update_operation,
+            /* 97 */ oracle_publish_batch_operation
          >;
 
    /**

@@ -26,6 +26,7 @@
 #include <graphene/chain/types.hpp>
 #include <graphene/db/generic_index.hpp>
 #include <graphene/protocol/asset.hpp>
+#include <graphene/protocol/oracle.hpp>
 #include <graphene/protocol/perpetual.hpp>
 
 #include <boost/multi_index/composite_key.hpp>
@@ -36,9 +37,9 @@ using namespace graphene::db;
 
 /**
  * A cash-settled perpetual market.
- * Index price is the inverse of the index bitasset's witness median feed
- * (margin asset per 1 index-asset unit). Mark price is the median of the best
- * bid, best ask, and the index, clamped to the index band.
+ * Index price comes from a dedicated oracle feed. Mark price is the Lighter
+ * median of impact, index plus the 8-minute EMA premium, and an optional CEX
+ * mark feed published through the same oracle.
  */
 class perpetual_market_object : public abstract_object<perpetual_market_object,
                                                        protocol_ids, perpetual_market_object_type>
@@ -47,10 +48,15 @@ class perpetual_market_object : public abstract_object<perpetual_market_object,
       account_id_type   owner;
       string            symbol;
       asset_id_type     margin_asset;
-      asset_id_type     index_asset;
+      asset_id_type     base_asset;          ///< Contract unit. Order prices quote this asset.
+      oracle_feed_id_type index_feed;
+      optional<oracle_feed_id_type> cex_mark_feed;
 
       uint32_t          initial_margin_ppm = 0;
       uint32_t          maintenance_margin_ppm = 0;
+      uint32_t          close_margin_ppm = 0; ///< Full liquidation below this. 0 stores half of maintenance.
+      uint64_t          impact_notional = 0;  ///< Quote-asset satoshis walked for the impact price.
+      uint16_t          premium_sample_blocks = 20;
       uint32_t          liquidation_fee_ppm = 0;
       uint32_t          funding_interval_sec = 0;
       uint32_t          interest_rate_ppm_per_8h = 0;
@@ -69,6 +75,13 @@ class perpetual_market_object : public abstract_object<perpetual_market_object,
       price             mark_price;
 
       time_point_sec    next_funding_time;
+      uint16_t          blocks_since_sample = 0;
+      int64_t           premium_ema_ppm = 0;
+      int64_t           premium_sum_ppm = 0;
+      uint32_t          premium_samples = 0;
+      int64_t           cum_funding_hi = 0;
+      uint64_t          cum_funding_lo = 0;
+      share_type        funding_pool;
       share_type        insurance_fund;
 };
 
@@ -83,6 +96,8 @@ class perpetual_position_object : public abstract_object<perpetual_position_obje
       share_type                  size;            ///< Positive long, negative short, index satoshis
       share_type                  entry_notional;  ///< Signed margin satoshis. See BSIP-0090.
       share_type                  collateral;      ///< Isolated collateral only
+      int64_t                     funding_hi = 0;
+      uint64_t                    funding_lo = 0;
 };
 
 class perpetual_order_object : public abstract_object<perpetual_order_object,
@@ -323,16 +338,19 @@ MAP_OBJECT_ID_TO_TYPE( graphene::chain::perpetual_vault_object )
 MAP_OBJECT_ID_TO_TYPE( graphene::chain::perpetual_vault_share_object )
 
 FC_REFLECT_DERIVED( graphene::chain::perpetual_market_object, (graphene::db::object),
-                    (owner)(symbol)(margin_asset)(index_asset)
-                    (initial_margin_ppm)(maintenance_margin_ppm)(liquidation_fee_ppm)
+                    (owner)(symbol)(margin_asset)(base_asset)(index_feed)(cex_mark_feed)
+                    (initial_margin_ppm)(maintenance_margin_ppm)(close_margin_ppm)(impact_notional)
+                    (premium_sample_blocks)(liquidation_fee_ppm)
                     (funding_interval_sec)(interest_rate_ppm_per_8h)(max_funding_rate_ppm)
                     (mark_deviation_ppm)(funding_clamp_ppm)(maker_fee_ppm)(taker_fee_ppm)
                     (insurance_fee_share_ppm)(hlp_vault)(halted)
                     (index_valid)(index_price)(mark_price)(next_funding_time)
-                    (insurance_fund) )
+                    (blocks_since_sample)(premium_ema_ppm)(premium_sum_ppm)(premium_samples)
+                    (cum_funding_hi)(cum_funding_lo)(funding_pool)(insurance_fund) )
 
 FC_REFLECT_DERIVED( graphene::chain::perpetual_position_object, (graphene::db::object),
-                    (owner_kind)(owner)(market)(isolated)(size)(entry_notional)(collateral) )
+                    (owner_kind)(owner)(market)(isolated)(size)(entry_notional)(collateral)
+                    (funding_hi)(funding_lo) )
 
 FC_REFLECT_DERIVED( graphene::chain::perpetual_order_object, (graphene::db::object),
                     (owner_kind)(owner)(history_account)(market)(is_bid)(limit_price)

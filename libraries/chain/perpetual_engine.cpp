@@ -10,6 +10,9 @@
 #include <graphene/chain/database.hpp>
 #include <graphene/chain/hardfork.hpp>
 #include <graphene/chain/is_authorized_asset.hpp>
+#include <graphene/chain/oracle_object.hpp>
+
+#include <fc/uint128.hpp>
 
 #include <boost/multiprecision/cpp_int.hpp>
 #include <algorithm>
@@ -20,6 +23,40 @@ namespace graphene { namespace chain {
 namespace {
 
 using boost::multiprecision::cpp_int;
+
+void settle_position_funding( database& db, const perpetual_position_object& pos );
+
+constexpr int64_t FUNDING_SCALE = 1000000000000LL;
+
+fc::int128_t funding_load( int64_t hi, uint64_t lo )
+{
+   const fc::uint128_t u = ( fc::uint128_t( static_cast<uint64_t>( hi ) ) << 64 ) | fc::uint128_t( lo );
+   return static_cast<fc::int128_t>( u );
+}
+
+void funding_store( fc::int128_t v, int64_t& hi, uint64_t& lo )
+{
+   const fc::uint128_t u = static_cast<fc::uint128_t>( v );
+   lo = static_cast<uint64_t>( u );
+   hi = static_cast<int64_t>( static_cast<uint64_t>( u >> 64 ) );
+}
+
+int64_t pending_funding_payment( const perpetual_position_object& pos, const perpetual_market_object& market )
+{
+   if( pos.size == 0 )
+      return 0;
+   const fc::int128_t delta = funding_load( market.cum_funding_hi, market.cum_funding_lo )
+                            - funding_load( pos.funding_hi, pos.funding_lo );
+   if( delta == 0 )
+      return 0;
+   const fc::int128_t pay = fc::int128_t( pos.size.value ) * delta / FUNDING_SCALE;
+   if( pay > fc::int128_t( std::numeric_limits<int64_t>::max() ) )
+      return std::numeric_limits<int64_t>::max();
+   if( pay < fc::int128_t( std::numeric_limits<int64_t>::min() ) )
+      return std::numeric_limits<int64_t>::min();
+   return static_cast<int64_t>( pay );
+}
+
 using protocol::PERPETUAL_PPM;
 using protocol::PERPETUAL_SECONDS_PER_8H;
 using protocol::PERPETUAL_SECONDS_PER_YEAR;
@@ -101,19 +138,73 @@ bool price_in_band( const price& px, const price& index, uint32_t deviation_ppm 
 
 bool read_index_price( const database& db, const perpetual_market_object& market, price& out )
 {
-   const asset_object& index_asset = market.index_asset( db );
-   if( !index_asset.is_market_issued() )
+   const auto& feed = market.index_feed( db );
+   if( !feed.index_valid || feed.index_price.base.amount <= 0 || feed.index_price.quote.amount <= 0 )
       return false;
-   const asset_bitasset_data_object& bitasset = index_asset.bitasset_data( db );
-   if( bitasset.feed_is_expired( db.head_block_time() ) )
+   if( feed.index_price.base.asset_id != market.margin_asset || feed.index_price.quote.asset_id != market.base_asset )
       return false;
-   const price& settlement = bitasset.current_feed.settlement_price;
-   if( settlement.is_null() || settlement.base.amount <= 0 || settlement.quote.amount <= 0 )
+   const auto now = db.head_block_time();
+   if( feed.last_index_time + std::max<uint32_t>( feed.max_staleness_sec, protocol::ORACLE_FALLBACK_STALE_SEC ) < now
+       && !feed.using_internal )
       return false;
-   if( settlement.base.asset_id != market.index_asset || settlement.quote.asset_id != market.margin_asset )
-      return false;
-   out = ~settlement;
-   return out.base.amount > 0 && out.quote.amount > 0;
+   out = feed.index_price;
+   return true;
+}
+
+int64_t premium_ppm( const price& impact, const price& index )
+{
+   const cpp_int num = cpp_int( impact.base.amount.value ) * index.quote.amount.value
+                     - cpp_int( index.base.amount.value ) * impact.quote.amount.value;
+   const cpp_int den = cpp_int( index.base.amount.value ) * impact.quote.amount.value;
+   if( den == 0 )
+      return 0;
+   cpp_int ppm = num * cpp_int( PERPETUAL_PPM ) / den;
+   if( ppm > cpp_int( std::numeric_limits<int64_t>::max() ) )
+      return std::numeric_limits<int64_t>::max();
+   if( ppm < cpp_int( std::numeric_limits<int64_t>::min() ) )
+      return std::numeric_limits<int64_t>::min();
+   return static_cast<int64_t>( ppm );
+}
+
+price impact_vwap( const database& db, const perpetual_market_object& market, bool is_bid, const price& index )
+{
+   const auto& idx = db.get_index_type<perpetual_order_index>().indices().get<by_perp_order_side>();
+   const auto range = idx.equal_range( boost::make_tuple( market.get_id(), is_bid ) );
+   int64_t filled_base = 0;
+   int64_t filled_quote = 0;
+   auto consume = [&]( const perpetual_order_object& order )
+   {
+      if( !price_in_band( order.limit_price, index, market.mark_deviation_ppm ) )
+         return false;
+      const int64_t room = static_cast<int64_t>( market.impact_notional ) - filled_quote;
+      if( room <= 0 )
+         return false;
+      const int64_t order_quote = perpetual_notional_abs( order.remaining.value, order.limit_price );
+      const int64_t take_quote = std::min( room, order_quote );
+      const int64_t take_base = order_quote == 0 ? 0
+            : mul_div( order.remaining.value, take_quote, order_quote );
+      filled_quote += take_quote;
+      filled_base += take_base;
+      return filled_quote < static_cast<int64_t>( market.impact_notional );
+   };
+   if( !is_bid )
+   {
+      for( auto it = range.first; it != range.second; ++it )
+         if( !consume( *it ) )
+            break;
+   }
+   else
+   {
+      for( auto it = range.second; it != range.first; )
+      {
+         --it;
+         if( !consume( *it ) )
+            break;
+      }
+   }
+   if( filled_base <= 0 || filled_quote <= 0 )
+      return price();
+   return price( asset( filled_quote, market.margin_asset ), asset( filled_base, market.base_asset ) );
 }
 
 const perpetual_order_object* best_order( const database& db, perpetual_market_id_type market,
@@ -477,10 +568,13 @@ void ensure_position( database& db, const perpetual_order_object& order, const p
    if( out != nullptr )
       return;
    const auto& created = db.create<perpetual_position_object>( [&]( perpetual_position_object& p ) {
+      const auto& market = order.market( db );
       p.owner_kind = order.owner_kind;
       p.owner = order.owner;
       p.market = order.market;
       p.isolated = order.isolated;
+      p.funding_hi = market.cum_funding_hi;
+      p.funding_lo = market.cum_funding_lo;
    } );
    out = &created;
 }
@@ -532,6 +626,11 @@ void apply_fill( database& db, perpetual_order_id_type taker_id, perpetual_order
    const int64_t maker_moved = move_isolated( maker );
    release_reserve( taker );
    release_reserve( maker );
+
+   if( const auto* existing = find_position( db, taker.owner_kind, taker.owner, taker.market, taker.isolated ) )
+      settle_position_funding( db, *existing );
+   if( const auto* existing = find_position( db, maker.owner_kind, maker.owner, maker.market, maker.isolated ) )
+      settle_position_funding( db, *existing );
 
    const perpetual_position_object* taker_pos = nullptr;
    const perpetual_position_object* maker_pos = nullptr;
@@ -646,27 +745,78 @@ void perpetual_check_market_against_caps( const perpetual_options& caps,
    FC_ASSERT( insurance_fee_share_ppm <= PERPETUAL_PPM );
 }
 
-bool perpetual_refresh_market_mark( database& db, const perpetual_market_object& market )
+bool perpetual_refresh_market_mark( database& db, const perpetual_market_object& market, bool advance_ema )
 {
    price index;
    const bool ok = read_index_price( db, market, index );
    price mark = ok ? index : price();
+   int64_t ema = market.premium_ema_ppm;
    if( ok )
    {
-      const auto* bid = best_order( db, market.get_id(), true, index, market.mark_deviation_ppm );
-      const auto* ask = best_order( db, market.get_id(), false, index, market.mark_deviation_ppm );
-      if( bid != nullptr && ask != nullptr )
-         mark = median3( index, bid->limit_price, ask->limit_price );
-      if( !price_in_band( mark, index, market.mark_deviation_ppm ) )
+      const price impact_bid = impact_vwap( db, market, true, index );
+      const price impact_ask = impact_vwap( db, market, false, index );
+      price impact;
+      bool have_impact = false;
+      if( impact_bid.base.amount > 0 && impact_ask.base.amount > 0 )
       {
-         if( cmp_ratio( mark, index ) > 0 )
-            mark = scale_price( index, PERPETUAL_PPM + market.mark_deviation_ppm, PERPETUAL_PPM );
-         else
-            mark = scale_price( index, PERPETUAL_PPM - market.mark_deviation_ppm, PERPETUAL_PPM );
+         impact = price(
+               asset( ( impact_bid.base.amount.value + impact_ask.base.amount.value ) / 2, market.margin_asset ),
+               asset( std::max<int64_t>( 1, ( impact_bid.quote.amount.value + impact_ask.quote.amount.value ) / 2 ),
+                      market.base_asset ) );
+         have_impact = impact.base.amount > 0;
+      }
+      else if( impact_bid.base.amount > 0 )
+      {
+         impact = impact_bid;
+         have_impact = true;
+      }
+      else if( impact_ask.base.amount > 0 )
+      {
+         impact = impact_ask;
+         have_impact = true;
+      }
+      if( have_impact && advance_ema )
+      {
+         int64_t raw = premium_ppm( impact, index );
+         const int64_t band = static_cast<int64_t>( PERPETUAL_PPM ) / 200;
+         if( raw > band ) raw = band;
+         if( raw < -band ) raw = -band;
+         const uint32_t dt = db.get_global_properties().parameters.block_interval;
+         ema = ema + ( raw - ema ) * static_cast<int64_t>( dt )
+                    / static_cast<int64_t>( protocol::ORACLE_PREMIUM_EMA_SEC + dt );
+      }
+      price component = scale_price( index, static_cast<uint64_t>( PERPETUAL_PPM ) + ema, PERPETUAL_PPM );
+      if( ema < 0 )
+         component = scale_price( index, static_cast<uint64_t>( PERPETUAL_PPM ) - static_cast<uint64_t>( -ema ),
+                                  PERPETUAL_PPM );
+      bool have_cex = false;
+      price cex;
+      if( market.cex_mark_feed.valid() )
+      {
+         const auto& cex_feed = (*market.cex_mark_feed)( db );
+         if( cex_feed.index_valid && cex_feed.index_price.base.asset_id == market.margin_asset )
+         {
+            cex = cex_feed.index_price;
+            have_cex = true;
+         }
+      }
+      if( have_cex && have_impact )
+         mark = median3( impact, component, cex );
+      else
+         mark = component;
+      if( have_impact )
+         oracle_note_internal_price( db, market.index_feed( db ), impact );
+      else
+      {
+         const auto* bid = best_order( db, market.get_id(), true, index, market.mark_deviation_ppm );
+         const auto* ask = best_order( db, market.get_id(), false, index, market.mark_deviation_ppm );
+         if( bid != nullptr && ask != nullptr )
+            oracle_note_internal_price( db, market.index_feed( db ), median3( index, bid->limit_price, ask->limit_price ) );
       }
    }
    db.modify( market, [&]( perpetual_market_object& m ) {
       m.index_valid = ok;
+      m.premium_ema_ppm = ema;
       if( ok )
       {
          m.index_price = index;
@@ -687,6 +837,7 @@ int64_t perpetual_vault_equity( const database& db, const perpetual_vault_object
       if( !market.index_valid )
          continue;
       equity += position_upnl( *it, market.mark_price );
+      equity -= pending_funding_payment( *it, market );
    }
    return equity;
 }
@@ -705,6 +856,7 @@ int64_t perpetual_cross_equity( const database& db, const perpetual_cross_margin
       if( market.margin_asset != margin.margin_asset || !market.index_valid )
          continue;
       equity += position_upnl( *it, market.mark_price );
+      equity -= pending_funding_payment( *it, market );
    }
    return equity;
 }
@@ -899,15 +1051,34 @@ int64_t order_reserve( const perpetual_market_object& market, const perpetual_or
 generic_operation_result perpetual_place_order( database& db, const perpetual_order_request& request )
 { try {
    FC_ASSERT( HARDFORK_PERPETUAL_PASSED( db.head_block_time() ), "Perpetual futures are not active yet" );
+   if( const auto* existing = find_position( db, request.owner_kind, request.owner, request.market, request.isolated ) )
+      settle_position_funding( db, *existing );
    const auto& market = request.market( db );
    FC_ASSERT( request.liquidation || !market.halted, "Market is halted" );
    perpetual_refresh_market_mark( db, market );
    const auto& live = request.market( db );
    FC_ASSERT( live.index_valid, "Index price is missing or stale" );
    FC_ASSERT( request.limit_price.base.asset_id == live.margin_asset );
-   FC_ASSERT( request.limit_price.quote.asset_id == live.index_asset );
+   FC_ASSERT( request.limit_price.quote.asset_id == live.base_asset );
    FC_ASSERT( price_in_band( request.limit_price, live.index_price, live.mark_deviation_ppm ),
               "Order price is outside the index circuit breaker" );
+   if( live.index_feed( db ).reduce_only )
+      FC_ASSERT( request.reduce_only || request.liquidation,
+                 "Oracle circuit breaker: only reduce-only orders and liquidations are allowed" );
+   if( !request.reduce_only && !request.liquidation && !request.hlp_quote )
+   {
+      if( const auto* existing = find_position( db, request.owner_kind, request.owner, live.get_id(), request.isolated ) )
+      {
+         if( existing->isolated && existing->size != 0 )
+         {
+            const int64_t notion = perpetual_notional_abs( iabs( existing->size.value ), live.mark_price );
+            const int64_t im = mul_div( notion, live.initial_margin_ppm, PERPETUAL_PPM );
+            const int64_t equity = existing->collateral.value + position_upnl( *existing, live.mark_price )
+                                 - pending_funding_payment( *existing, live );
+            FC_ASSERT( equity >= im, "Below initial margin only reduce-only orders are allowed" );
+         }
+      }
+   }
    FC_ASSERT( request.expiration > db.head_block_time() );
 
    settle_market( db, live );
@@ -974,80 +1145,126 @@ generic_operation_result perpetual_place_order( database& db, const perpetual_or
 
 namespace {
 
-int64_t funding_rate_ppm( const perpetual_market_object& market )
-{
-   const cpp_int mark_n = cpp_int( market.mark_price.base.amount.value )
-                        * cpp_int( market.index_price.quote.amount.value );
-   const cpp_int index_n = cpp_int( market.index_price.base.amount.value )
-                         * cpp_int( market.mark_price.quote.amount.value );
-   FC_ASSERT( index_n != 0 );
-   int64_t premium = to_i64( ( ( mark_n - index_n ) * cpp_int( PERPETUAL_PPM ) ) / index_n );
-   const int64_t interest = mul_div( market.interest_rate_ppm_per_8h, market.funding_interval_sec,
-                                     PERPETUAL_SECONDS_PER_8H );
-   int64_t diff = interest - premium;
-   const int64_t clamp = market.funding_clamp_ppm;
-   if( diff > clamp ) diff = clamp;
-   if( diff < -clamp ) diff = -clamp;
-   int64_t rate = premium + diff;
-   const int64_t cap = market.max_funding_rate_ppm;
-   if( rate > cap ) rate = cap;
-   if( rate < -cap ) rate = -cap;
-   return rate;
-}
-
 void fund_market( database& db, const perpetual_market_object& market )
 {
    if( !market.index_valid || market.halted )
       return;
+   uint16_t since = market.blocks_since_sample + 1;
+   int64_t sum = market.premium_sum_ppm;
+   uint32_t samples = market.premium_samples;
+   const uint16_t every = market.premium_sample_blocks == 0 ? 20 : market.premium_sample_blocks;
+   if( since >= every )
+   {
+      int64_t sample = market.premium_ema_ppm;
+      if( market.impact_notional > 0 )
+      {
+         const price bid = impact_vwap( db, market, true, market.index_price );
+         const price ask = impact_vwap( db, market, false, market.index_price );
+         if( bid.base.amount > 0 && ask.base.amount > 0 )
+         {
+            const price impact(
+                  asset( ( bid.base.amount.value + ask.base.amount.value ) / 2, market.margin_asset ),
+                  asset( std::max<int64_t>( 1, ( bid.quote.amount.value + ask.quote.amount.value ) / 2 ),
+                         market.base_asset ) );
+            sample = premium_ppm( impact, market.index_price );
+         }
+      }
+      sum += sample;
+      ++samples;
+      since = 0;
+   }
    const auto now = db.head_block_time();
    uint32_t intervals = 0;
    time_point_sec next = market.next_funding_time;
-   while( now >= next && intervals < 100000 )
+   while( now >= next && intervals < 1000 )
    {
       next += market.funding_interval_sec;
       ++intervals;
       if( next <= market.next_funding_time )
          break;
    }
-   if( intervals == 0 )
-      return;
-   const int64_t rate = funding_rate_ppm( market );
-   const int64_t scaled = mul_div( rate, intervals, 1 );
-   std::vector<cash_unit> units = units_for_market( db, market );
-   for( auto& unit : units )
+   fc::int128_t cum = funding_load( market.cum_funding_hi, market.cum_funding_lo );
+   int64_t settled_premium = 0;
+   if( intervals > 0 && samples > 0 )
+      settled_premium = sum / static_cast<int64_t>( samples );
+   if( intervals > 0 && market.mark_price.base.amount > 0 )
    {
-      const auto& pos = [&]() -> const perpetual_position_object& {
-         if( unit.kind == 0 )
-            return db.get<perpetual_position_object>( unit.id );
-         const uint8_t kind = unit.kind == 2 ? uint8_t( perpetual_owner_vault ) : uint8_t( perpetual_owner_account );
-         object_id_type owner = unit.kind == 2
-                                ? object_id_type( db.get<perpetual_vault_object>( unit.id ).id )
-                                : object_id_type( db.get<perpetual_cross_margin_object>( unit.id ).account );
-         const auto* pos = find_position( db, kind, owner, market.get_id(), false );
-         FC_ASSERT( pos != nullptr );
-         return *pos;
-      }();
-      const int64_t pay = mul_div( signed_value( pos.size.value, market.mark_price ), scaled, PERPETUAL_PPM );
-      unit.upnl_or_delta = -pay;
-      unit.collateral = unit_collateral( db, unit );
-      if( pay != 0 )
-      {
-         perpetual_funding_operation vop;
-         vop.account = unit.history;
-         vop.market = market.get_id();
-         vop.size = pos.size.value;
-         vop.payment = pay;
-         db.push_applied_operation( vop );
-      }
+      const int64_t interest = market.interest_rate_ppm_per_8h;
+      int64_t inner = interest - settled_premium;
+      const int64_t small = market.funding_clamp_ppm;
+      if( inner > small ) inner = small;
+      if( inner < -small ) inner = -small;
+      int64_t raw = settled_premium + inner;
+      const int64_t large = market.max_funding_rate_ppm;
+      if( raw > large ) raw = large;
+      if( raw < -large ) raw = -large;
+      const int64_t rate = raw / 8;
+      const fc::int128_t incr = fc::int128_t( market.mark_price.base.amount.value ) * rate * FUNDING_SCALE
+                              / market.mark_price.quote.amount.value / PERPETUAL_PPM;
+      cum += incr * intervals;
    }
-   account_id_type reporter = market.owner;
-   if( !units.empty() )
-      reporter = units.front().history;
-   share_type insurance = market.insurance_fund;
-   distribute_cash( db, market.margin_asset, insurance, units, reporter );
+   int64_t hi = 0;
+   uint64_t lo = 0;
+   funding_store( cum, hi, lo );
    db.modify( market, [&]( perpetual_market_object& m ) {
-      m.insurance_fund = insurance;
-      m.next_funding_time = next;
+      m.blocks_since_sample = since;
+      m.premium_sum_ppm = sum;
+      m.premium_samples = samples;
+      m.next_funding_time = intervals > 0 ? next : m.next_funding_time;
+      m.cum_funding_hi = hi;
+      m.cum_funding_lo = lo;
+      if( intervals > 0 )
+      {
+         m.premium_sum_ppm = 0;
+         m.premium_samples = 0;
+      }
+   } );
+}
+
+void settle_position_funding( database& db, const perpetual_position_object& pos )
+{
+   const auto& market = pos.market( db );
+   const fc::int128_t cum = funding_load( market.cum_funding_hi, market.cum_funding_lo );
+   const fc::int128_t last = funding_load( pos.funding_hi, pos.funding_lo );
+   const fc::int128_t delta = cum - last;
+   fc::int128_t pay128 = 0;
+   if( delta != 0 && pos.size != 0 )
+      pay128 = fc::int128_t( pos.size.value ) * delta / FUNDING_SCALE;
+   int64_t pay = 0;
+   if( pay128 > fc::int128_t( std::numeric_limits<int64_t>::max() ) )
+      pay = std::numeric_limits<int64_t>::max();
+   else if( pay128 < fc::int128_t( std::numeric_limits<int64_t>::min() ) )
+      pay = std::numeric_limits<int64_t>::min();
+   else
+      pay = static_cast<int64_t>( pay128 );
+   int64_t hi = 0;
+   uint64_t lo = 0;
+   funding_store( cum, hi, lo );
+   if( pay != 0 )
+   {
+      if( pos.isolated )
+         db.modify( pos, [&]( perpetual_position_object& p ) { p.collateral -= share_type( pay ); } );
+      else if( pos.owner_kind == perpetual_owner_vault )
+         db.modify( perpetual_vault_id_type( pos.owner )( db ), [&]( perpetual_vault_object& v ) {
+            v.cash -= share_type( pay );
+         } );
+      else
+      {
+         const auto* margin = find_cross( db, account_id_type( pos.owner ), market.margin_asset );
+         if( margin != nullptr )
+            db.modify( *margin, [&]( perpetual_cross_margin_object& m ) { m.balance -= share_type( pay ); } );
+      }
+      db.modify( market, [&]( perpetual_market_object& m ) { m.funding_pool += share_type( pay ); } );
+      perpetual_funding_operation vop;
+      vop.account = history_of( db, pos.owner_kind, pos.owner );
+      vop.market = market.get_id();
+      vop.size = pos.size.value;
+      vop.payment = pay;
+      db.push_applied_operation( vop );
+   }
+   db.modify( pos, [&]( perpetual_position_object& p ) {
+      p.funding_hi = hi;
+      p.funding_lo = lo;
    } );
 }
 
@@ -1057,7 +1274,8 @@ bool isolated_unhealthy( const database& db, const perpetual_position_object& po
       return false;
    const int64_t notion = perpetual_notional_abs( iabs( pos.size.value ), market.mark_price );
    const int64_t mm = mul_div( notion, market.maintenance_margin_ppm, PERPETUAL_PPM );
-   const int64_t equity = pos.collateral.value + position_upnl( pos, market.mark_price );
+   const int64_t equity = pos.collateral.value + position_upnl( pos, market.mark_price )
+                        - pending_funding_payment( pos, market );
    return equity < mm;
 }
 
@@ -1159,51 +1377,72 @@ void adl_position( database& db, const perpetual_position_object& bankrupt )
 
 void force_close_position( database& db, const perpetual_position_object& pos_ref )
 {
-   const auto& market = pos_ref.market( db );
-   if( pos_ref.size == 0 || !market.index_valid )
+   settle_position_funding( db, pos_ref );
+   const auto& pos = pos_ref.get_id()( db );
+   const auto& market = pos.market( db );
+   if( pos.size == 0 || !market.index_valid )
       return;
-   const int64_t notion = perpetual_notional_abs( iabs( pos_ref.size.value ), market.mark_price );
+   int64_t close_size = iabs( pos.size.value );
+   if( pos.isolated )
+   {
+      const int64_t full_notion = perpetual_notional_abs( close_size, market.mark_price );
+      const int64_t mm = mul_div( full_notion, market.maintenance_margin_ppm, PERPETUAL_PPM );
+      const uint32_t cm_ppm = market.close_margin_ppm == 0
+                              ? market.maintenance_margin_ppm / 2
+                              : market.close_margin_ppm;
+      const int64_t cm = mul_div( full_notion, cm_ppm, PERPETUAL_PPM );
+      const int64_t equity = pos.collateral.value + position_upnl( pos, market.mark_price );
+      if( equity >= cm && equity < mm )
+      {
+         const int64_t tenth = std::max<int64_t>( 1, close_size / 10 );
+         int64_t part = mm > 0 ? mul_div( close_size, mm - equity, mm ) : close_size;
+         if( part < tenth )
+            part = tenth;
+         close_size = std::min( close_size, part );
+      }
+   }
+   const int64_t notion = perpetual_notional_abs( close_size, market.mark_price );
    int64_t fee = mul_div( notion, market.liquidation_fee_ppm, PERPETUAL_PPM );
-   if( pos_ref.isolated )
-      fee = std::min( fee, pos_ref.collateral.value );
-   else if( pos_ref.owner_kind == perpetual_owner_vault )
-      fee = std::min( fee, perpetual_vault_id_type( pos_ref.owner )( db ).cash.value );
-   else if( const auto* margin = find_cross( db, account_id_type( pos_ref.owner ), market.margin_asset ) )
+   if( pos.isolated )
+      fee = std::min( fee, pos.collateral.value );
+   else if( pos.owner_kind == perpetual_owner_vault )
+      fee = std::min( fee, perpetual_vault_id_type( pos.owner )( db ).cash.value );
+   else if( const auto* margin = find_cross( db, account_id_type( pos.owner ), market.margin_asset ) )
       fee = std::min( fee, margin->balance.value );
    else
       fee = 0;
    if( fee > 0 )
    {
-      if( pos_ref.isolated )
-         db.modify( pos_ref, [&]( perpetual_position_object& p ) { p.collateral -= share_type( fee ); } );
-      else if( pos_ref.owner_kind == perpetual_owner_vault )
-         db.modify( perpetual_vault_id_type( pos_ref.owner )( db ), [&]( perpetual_vault_object& v ) { v.cash -= share_type( fee ); } );
+      if( pos.isolated )
+         db.modify( pos, [&]( perpetual_position_object& p ) { p.collateral -= share_type( fee ); } );
+      else if( pos.owner_kind == perpetual_owner_vault )
+         db.modify( perpetual_vault_id_type( pos.owner )( db ), [&]( perpetual_vault_object& v ) { v.cash -= share_type( fee ); } );
       else
-         db.modify( *find_cross( db, account_id_type( pos_ref.owner ), market.margin_asset ),
+         db.modify( *find_cross( db, account_id_type( pos.owner ), market.margin_asset ),
                     [&]( perpetual_cross_margin_object& m ) { m.balance -= share_type( fee ); } );
       credit_fee( db, market, fee );
    }
 
-   const bool closing_long = pos_ref.size > 0;
+   const bool closing_long = pos.size > 0;
    const uint32_t edge = closing_long
                          ? ( PERPETUAL_PPM - market.mark_deviation_ppm )
                          : ( PERPETUAL_PPM + market.mark_deviation_ppm );
    perpetual_order_request req;
-   req.owner_kind = pos_ref.owner_kind;
-   req.owner = pos_ref.owner;
-   req.history_account = history_of( db, pos_ref.owner_kind, pos_ref.owner );
-   req.market = pos_ref.market;
+   req.owner_kind = pos.owner_kind;
+   req.owner = pos.owner;
+   req.history_account = history_of( db, pos.owner_kind, pos.owner );
+   req.market = pos.market;
    req.is_bid = !closing_long;
    req.limit_price = scale_price( market.index_price, edge, PERPETUAL_PPM );
-   req.size = iabs( pos_ref.size.value );
+   req.size = close_size;
    req.reduce_only = true;
-   req.isolated = pos_ref.isolated;
+   req.isolated = pos.isolated;
    req.expiration = db.head_block_time() + 1;
    req.liquidation = true;
    perpetual_place_order( db, req );
-   cancel_owner_orders( db, pos_ref.owner_kind, pos_ref.owner, pos_ref.market );
+   cancel_owner_orders( db, pos.owner_kind, pos.owner, pos.market );
 
-   const auto* left = find_position( db, pos_ref.owner_kind, pos_ref.owner, pos_ref.market, pos_ref.isolated );
+   const auto* left = find_position( db, pos.owner_kind, pos.owner, pos.market, pos.isolated );
    if( left == nullptr || left->size == 0 )
    {
       perpetual_liquidation_operation vop;
@@ -1335,6 +1574,11 @@ void refresh_hlp( database& db, const perpetual_market_object& market )
 
 } // namespace
 
+void perpetual_settle_funding( database& db, const perpetual_position_object& pos )
+{
+   settle_position_funding( db, pos );
+}
+
 void perpetual_process_block( database& db )
 { try {
    if( !HARDFORK_PERPETUAL_PASSED( db.head_block_time() ) )
@@ -1345,7 +1589,7 @@ void perpetual_process_block( database& db )
       markets.push_back( market.get_id() );
 
    for( const auto& id : markets )
-      perpetual_refresh_market_mark( db, id( db ) );
+      perpetual_refresh_market_mark( db, id( db ), true );
    for( const auto& id : markets )
       settle_market( db, id( db ) );
    for( const auto& id : markets )

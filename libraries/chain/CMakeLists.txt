@@ -43,6 +43,8 @@ add_library( graphene_chain
              credit_offer_evaluator.cpp
              perpetual_evaluator.cpp
              perpetual_engine.cpp
+             oracle_evaluator.cpp
+             oracle_engine.cpp
              balance_evaluator.cpp
              account_evaluator.cpp
              assert_evaluator.cpp

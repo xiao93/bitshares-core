@@ -231,6 +231,13 @@ struct proposal_operation_hardfork_visitor
          FC_ASSERT(!op.new_parameters.current_fees->exists<liquidity_pool_update_operation>(),
                    "Unable to define fees for liquidity pool update operation prior to the core-2604 hardfork");
       }
+      if( !HARDFORK_PERP_ORACLE_PASSED(block_time) )
+      {
+         FC_ASSERT( !op.new_parameters.current_fees->exists<oracle_publisher_create_operation>(),
+                    "Unable to define oracle fees before the oracle hardfork" );
+         FC_ASSERT( !op.new_parameters.current_fees->exists<oracle_feed_create_operation>() );
+         FC_ASSERT( !op.new_parameters.current_fees->exists<oracle_publish_batch_operation>() );
+      }
       if( !HARDFORK_PERPETUAL_PASSED(block_time) )
       {
          FC_ASSERT( !op.new_parameters.extensions.value.perpetual_parameters.valid(),
@@ -337,6 +344,21 @@ struct proposal_operation_hardfork_visitor
    // Note: credit_deal_expired_operation is a virtual operation thus no need to add code here
    void operator()(const graphene::chain::credit_deal_update_operation&) const {
       FC_ASSERT( HARDFORK_CORE_2595_PASSED(block_time), "Not allowed until the core-2595 hardfork" );
+   }
+   void operator()(const graphene::chain::oracle_publisher_create_operation&) const {
+      FC_ASSERT( HARDFORK_PERP_ORACLE_PASSED(block_time), "Not allowed until the oracle hardfork" );
+   }
+   void operator()(const graphene::chain::oracle_publisher_update_operation&) const {
+      FC_ASSERT( HARDFORK_PERP_ORACLE_PASSED(block_time), "Not allowed until the oracle hardfork" );
+   }
+   void operator()(const graphene::chain::oracle_feed_create_operation&) const {
+      FC_ASSERT( HARDFORK_PERP_ORACLE_PASSED(block_time), "Not allowed until the oracle hardfork" );
+   }
+   void operator()(const graphene::chain::oracle_feed_update_operation&) const {
+      FC_ASSERT( HARDFORK_PERP_ORACLE_PASSED(block_time), "Not allowed until the oracle hardfork" );
+   }
+   void operator()(const graphene::chain::oracle_publish_batch_operation&) const {
+      FC_ASSERT( HARDFORK_PERP_ORACLE_PASSED(block_time), "Not allowed until the oracle hardfork" );
    }
    void operator()(const graphene::chain::perpetual_market_create_operation&) const {
       FC_ASSERT( HARDFORK_PERPETUAL_PASSED(block_time), "Not allowed until the perpetual hardfork" );

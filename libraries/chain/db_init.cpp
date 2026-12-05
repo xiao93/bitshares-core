@@ -59,6 +59,8 @@
 #include <graphene/chain/committee_member_evaluator.hpp>
 #include <graphene/chain/confidential_evaluator.hpp>
 #include <graphene/chain/credit_offer_evaluator.hpp>
+#include <graphene/chain/oracle_evaluator.hpp>
+#include <graphene/chain/oracle_object.hpp>
 #include <graphene/chain/perpetual_evaluator.hpp>
 #include <graphene/chain/perpetual_object.hpp>
 #include <graphene/chain/custom_evaluator.hpp>
@@ -161,6 +163,11 @@ void database::initialize_evaluators()
    register_evaluator<perpetual_vault_update_evaluator>();
    register_evaluator<perpetual_vault_deposit_evaluator>();
    register_evaluator<perpetual_vault_withdraw_evaluator>();
+   register_evaluator<oracle_publisher_create_evaluator>();
+   register_evaluator<oracle_publisher_update_evaluator>();
+   register_evaluator<oracle_feed_create_evaluator>();
+   register_evaluator<oracle_feed_update_evaluator>();
+   register_evaluator<oracle_publish_batch_evaluator>();
 }
 
 void database::initialize_indexes()
@@ -196,6 +203,8 @@ void database::initialize_indexes()
    add_index< primary_index<perpetual_cross_margin_index> >();
    add_index< primary_index<perpetual_vault_index> >();
    add_index< primary_index<perpetual_vault_share_index> >();
+   add_index< primary_index<oracle_feed_index> >();
+   add_index< primary_index<oracle_publisher_index> >();
 
    //Implementation object indexes
    add_index< primary_index<transaction_index                             > >();

@@ -56,6 +56,11 @@ struct hardfork_visitor {
                                                   protocol::liquidity_pool_withdraw_operation,
                                                   protocol::liquidity_pool_exchange_operation >;
    using liquidity_pool_update_op = fc::typelist::list< protocol::liquidity_pool_update_operation >;
+   using oracle_ops = fc::typelist::list< protocol::oracle_publisher_create_operation,
+                                         protocol::oracle_publisher_update_operation,
+                                         protocol::oracle_feed_create_operation,
+                                         protocol::oracle_feed_update_operation,
+                                         protocol::oracle_publish_batch_operation >;
    using perpetual_ops = fc::typelist::list< protocol::perpetual_market_create_operation,
                                              protocol::perpetual_market_update_operation,
                                              protocol::perpetual_margin_deposit_operation,
@@ -118,6 +123,9 @@ struct hardfork_visitor {
    template<typename Op>
    std::enable_if_t<fc::typelist::contains<liquidity_pool_update_op, Op>(), bool>
    visit() { return HARDFORK_CORE_2604_PASSED(now); }
+   template<typename Op>
+   std::enable_if_t<fc::typelist::contains<oracle_ops, Op>(), bool>
+   visit() { return HARDFORK_PERP_ORACLE_PASSED(now); }
    template<typename Op>
    std::enable_if_t<fc::typelist::contains<perpetual_ops, Op>(), bool>
    visit() { return HARDFORK_PERPETUAL_PASSED(now); }

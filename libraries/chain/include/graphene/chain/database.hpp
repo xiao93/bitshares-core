@@ -752,7 +752,9 @@ namespace graphene { namespace chain {
          void update_withdraw_permissions();
          void update_credit_offers_and_deals();
          void clear_expired_htlcs();
-         void process_perpetuals();
+         void update_oracle_feeds();
+         void update_perp_markets();
+         void update_oracle_publisher_votes();
 
          ///Steps performed only at maintenance intervals
          ///@{

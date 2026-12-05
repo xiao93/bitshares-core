@@ -21,6 +21,7 @@
 #include <graphene/chain/liquidity_pool_object.hpp>
 #include <graphene/chain/samet_fund_object.hpp>
 #include <graphene/chain/credit_offer_object.hpp>
+#include <graphene/chain/oracle_object.hpp>
 #include <graphene/chain/perpetual_object.hpp>
 #include <graphene/chain/impacted.hpp>
 #include <graphene/chain/hardfork.hpp>
@@ -411,6 +412,11 @@ struct get_impacted_account_visitor
    void operator()( const perpetual_liquidation_operation& op ) { _impacted.insert( op.fee_payer() ); }
    void operator()( const perpetual_adl_operation& op ) { _impacted.insert( op.fee_payer() ); }
    void operator()( const perpetual_bankruptcy_operation& op ) { _impacted.insert( op.fee_payer() ); }
+   void operator()( const oracle_publisher_create_operation& op ) { _impacted.insert( op.fee_payer() ); }
+   void operator()( const oracle_publisher_update_operation& op ) { _impacted.insert( op.fee_payer() ); }
+   void operator()( const oracle_feed_create_operation& op ) { _impacted.insert( op.fee_payer() ); }
+   void operator()( const oracle_feed_update_operation& op ) { _impacted.insert( op.fee_payer() ); }
+   void operator()( const oracle_publish_batch_operation& op ) { _impacted.insert( op.fee_payer() ); }
 };
 
 } // namespace detail
@@ -546,6 +552,14 @@ static void get_relevant_accounts( const object* obj, flat_set<account_id_type>&
         } case perpetual_vault_object_type:{
            const auto* aobj = dynamic_cast<const perpetual_vault_object*>( obj );
            accounts.insert( aobj->manager );
+           break;
+        } case oracle_feed_object_type:{
+           const auto* aobj = dynamic_cast<const oracle_feed_object*>( obj );
+           accounts.insert( aobj->issuer );
+           break;
+        } case oracle_publisher_object_type:{
+           const auto* aobj = dynamic_cast<const oracle_publisher_object*>( obj );
+           accounts.insert( aobj->account );
            break;
         } case perpetual_vault_share_object_type:{
            const auto* aobj = dynamic_cast<const perpetual_vault_share_object*>( obj );

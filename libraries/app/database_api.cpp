@@ -29,6 +29,7 @@
 #include <graphene/app/util.hpp>
 #include <graphene/chain/get_config.hpp>
 #include <graphene/chain/hardfork.hpp>
+#include <graphene/chain/oracle_object.hpp>
 #include <graphene/protocol/pts_address.hpp>
 #include <graphene/protocol/restriction_predicate.hpp>
 
@@ -2555,6 +2556,16 @@ vector<variant> database_api_impl::lookup_vote_ids( const vector<vote_id_type>& 
                   result.emplace_back( variant() );
                }
             }
+            break;
+         }
+         case vote_id_type::oracle:
+         {
+            const auto& idx = _db.get_index_type<oracle_publisher_index>().indices().get<by_oracle_vote>();
+            auto itr = idx.find( id );
+            if( itr != idx.end() )
+               result.emplace_back( variant( *itr, 2 ) );
+            else
+               result.emplace_back( variant() );
             break;
          }
          case vote_id_type::VOTE_TYPE_COUNT: break; // supress unused enum value warnings

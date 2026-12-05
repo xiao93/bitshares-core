@@ -44,7 +44,8 @@ void perpetual_check_market_against_caps( const perpetual_options& caps,
                                            uint32_t taker_fee_ppm,
                                            uint32_t insurance_fee_share_ppm );
 
-bool perpetual_refresh_market_mark( database& db, const perpetual_market_object& market );
+bool perpetual_refresh_market_mark( database& db, const perpetual_market_object& market,
+                                    bool advance_ema = false );
 
 int64_t perpetual_vault_equity( const database& db, const perpetual_vault_object& vault );
 int64_t perpetual_cross_equity( const database& db, const perpetual_cross_margin_object& margin );
@@ -52,6 +53,8 @@ int64_t perpetual_cross_equity( const database& db, const perpetual_cross_margin
 void perpetual_accrue_vault_fees( database& db, const perpetual_vault_object& vault );
 
 void perpetual_cancel_order( database& db, const perpetual_order_object& order );
+
+void perpetual_settle_funding( database& db, const perpetual_position_object& pos );
 
 generic_operation_result perpetual_place_order( database& db, const perpetual_order_request& request );
 
