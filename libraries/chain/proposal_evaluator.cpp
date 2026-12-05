@@ -231,6 +231,22 @@ struct proposal_operation_hardfork_visitor
          FC_ASSERT(!op.new_parameters.current_fees->exists<liquidity_pool_update_operation>(),
                    "Unable to define fees for liquidity pool update operation prior to the core-2604 hardfork");
       }
+      if( !HARDFORK_PERPETUAL_PASSED(block_time) )
+      {
+         FC_ASSERT( !op.new_parameters.extensions.value.perpetual_parameters.valid(),
+                    "Unable to set perpetual options before the perpetual hardfork" );
+         FC_ASSERT( !op.new_parameters.current_fees->exists<perpetual_market_create_operation>(),
+                    "Unable to define perpetual fees before the perpetual hardfork" );
+         FC_ASSERT( !op.new_parameters.current_fees->exists<perpetual_market_update_operation>() );
+         FC_ASSERT( !op.new_parameters.current_fees->exists<perpetual_margin_deposit_operation>() );
+         FC_ASSERT( !op.new_parameters.current_fees->exists<perpetual_margin_withdraw_operation>() );
+         FC_ASSERT( !op.new_parameters.current_fees->exists<perpetual_order_create_operation>() );
+         FC_ASSERT( !op.new_parameters.current_fees->exists<perpetual_order_cancel_operation>() );
+         FC_ASSERT( !op.new_parameters.current_fees->exists<perpetual_vault_create_operation>() );
+         FC_ASSERT( !op.new_parameters.current_fees->exists<perpetual_vault_update_operation>() );
+         FC_ASSERT( !op.new_parameters.current_fees->exists<perpetual_vault_deposit_operation>() );
+         FC_ASSERT( !op.new_parameters.current_fees->exists<perpetual_vault_withdraw_operation>() );
+      }
    }
    void operator()(const graphene::chain::htlc_create_operation &op) const {
       FC_ASSERT( block_time >= HARDFORK_CORE_1468_TIME, "Not allowed until hardfork 1468" );
@@ -321,6 +337,36 @@ struct proposal_operation_hardfork_visitor
    // Note: credit_deal_expired_operation is a virtual operation thus no need to add code here
    void operator()(const graphene::chain::credit_deal_update_operation&) const {
       FC_ASSERT( HARDFORK_CORE_2595_PASSED(block_time), "Not allowed until the core-2595 hardfork" );
+   }
+   void operator()(const graphene::chain::perpetual_market_create_operation&) const {
+      FC_ASSERT( HARDFORK_PERPETUAL_PASSED(block_time), "Not allowed until the perpetual hardfork" );
+   }
+   void operator()(const graphene::chain::perpetual_market_update_operation&) const {
+      FC_ASSERT( HARDFORK_PERPETUAL_PASSED(block_time), "Not allowed until the perpetual hardfork" );
+   }
+   void operator()(const graphene::chain::perpetual_margin_deposit_operation&) const {
+      FC_ASSERT( HARDFORK_PERPETUAL_PASSED(block_time), "Not allowed until the perpetual hardfork" );
+   }
+   void operator()(const graphene::chain::perpetual_margin_withdraw_operation&) const {
+      FC_ASSERT( HARDFORK_PERPETUAL_PASSED(block_time), "Not allowed until the perpetual hardfork" );
+   }
+   void operator()(const graphene::chain::perpetual_order_create_operation&) const {
+      FC_ASSERT( HARDFORK_PERPETUAL_PASSED(block_time), "Not allowed until the perpetual hardfork" );
+   }
+   void operator()(const graphene::chain::perpetual_order_cancel_operation&) const {
+      FC_ASSERT( HARDFORK_PERPETUAL_PASSED(block_time), "Not allowed until the perpetual hardfork" );
+   }
+   void operator()(const graphene::chain::perpetual_vault_create_operation&) const {
+      FC_ASSERT( HARDFORK_PERPETUAL_PASSED(block_time), "Not allowed until the perpetual hardfork" );
+   }
+   void operator()(const graphene::chain::perpetual_vault_update_operation&) const {
+      FC_ASSERT( HARDFORK_PERPETUAL_PASSED(block_time), "Not allowed until the perpetual hardfork" );
+   }
+   void operator()(const graphene::chain::perpetual_vault_deposit_operation&) const {
+      FC_ASSERT( HARDFORK_PERPETUAL_PASSED(block_time), "Not allowed until the perpetual hardfork" );
+   }
+   void operator()(const graphene::chain::perpetual_vault_withdraw_operation&) const {
+      FC_ASSERT( HARDFORK_PERPETUAL_PASSED(block_time), "Not allowed until the perpetual hardfork" );
    }
 
    // loop and self visit in proposals

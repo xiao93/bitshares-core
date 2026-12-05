@@ -25,6 +25,7 @@
 
 #include <memory>
 #include <graphene/protocol/base.hpp>
+#include <graphene/protocol/perpetual.hpp>
 
 namespace graphene { namespace protocol {
    struct fee_schedule;
@@ -85,6 +86,7 @@ namespace graphene { namespace protocol {
          optional< custom_authority_options_type > custom_authority_options;
          optional< uint16_t > market_fee_network_percent;
          optional< uint16_t > maker_fee_discount_percent;
+         optional< perpetual_options > perpetual_parameters;
       };
 
       extension<ext> extensions;
@@ -104,6 +106,9 @@ namespace graphene { namespace protocol {
       /// If @c maker_fee_discount_percent in @ref extensions is valid, return the value it contains,
       /// otherwise return 0
       uint16_t get_maker_fee_discount_percent() const;
+
+      /// Committee caps for perpetual markets. Defaults apply until the extension is set.
+      perpetual_options get_perpetual_options() const;
 
       private:
       static void safe_copy(chain_parameters& to, const chain_parameters& from);
@@ -128,6 +133,7 @@ FC_REFLECT( graphene::protocol::chain_parameters::ext,
       (custom_authority_options)
       (market_fee_network_percent)
       (maker_fee_discount_percent)
+      (perpetual_parameters)
 )
 
 FC_REFLECT( graphene::protocol::chain_parameters,

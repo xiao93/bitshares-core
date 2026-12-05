@@ -37,6 +37,7 @@
 #include <graphene/chain/committee_member_object.hpp>
 #include <graphene/chain/fba_object.hpp>
 #include <graphene/chain/market_object.hpp>
+#include <graphene/chain/perpetual_object.hpp>
 #include <graphene/chain/vesting_balance_object.hpp>
 #include <graphene/chain/witness_object.hpp>
 #include <graphene/chain/worker_object.hpp>
@@ -654,6 +655,17 @@ void database_fixture_base::verify_asset_supplies( const database& db )
    {
       credit_offer_debts_in_summs[o.debt_asset] += o.total_debt_amount;
    }
+
+   for( const perpetual_cross_margin_object& o : db.get_index_type<perpetual_cross_margin_index>().indices() )
+      total_balances[o.margin_asset] += o.balance;
+   for( const perpetual_position_object& o : db.get_index_type<perpetual_position_index>().indices() )
+      total_balances[o.market(db).margin_asset] += o.collateral;
+   for( const perpetual_order_object& o : db.get_index_type<perpetual_order_index>().indices() )
+      total_balances[o.market(db).margin_asset] += o.locked_collateral;
+   for( const perpetual_vault_object& o : db.get_index_type<perpetual_vault_index>().indices() )
+      total_balances[o.margin_asset] += o.cash;
+   for( const perpetual_market_object& o : db.get_index_type<perpetual_market_index>().indices() )
+      total_balances[o.margin_asset] += o.insurance_fund;
 
    BOOST_CHECK_EQUAL( credit_offer_debts_in_offers.size(), credit_offer_debts_in_deals.size() );
    BOOST_CHECK_EQUAL( credit_offer_debts_in_offers.size(), credit_offer_debts_in_summs.size() );

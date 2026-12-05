@@ -59,6 +59,8 @@
 #include <graphene/chain/committee_member_evaluator.hpp>
 #include <graphene/chain/confidential_evaluator.hpp>
 #include <graphene/chain/credit_offer_evaluator.hpp>
+#include <graphene/chain/perpetual_evaluator.hpp>
+#include <graphene/chain/perpetual_object.hpp>
 #include <graphene/chain/custom_evaluator.hpp>
 #include <graphene/chain/liquidity_pool_evaluator.hpp>
 #include <graphene/chain/market_evaluator.hpp>
@@ -149,6 +151,16 @@ void database::initialize_evaluators()
    register_evaluator<credit_offer_accept_evaluator>();
    register_evaluator<credit_deal_repay_evaluator>();
    register_evaluator<credit_deal_update_evaluator>();
+   register_evaluator<perpetual_market_create_evaluator>();
+   register_evaluator<perpetual_market_update_evaluator>();
+   register_evaluator<perpetual_margin_deposit_evaluator>();
+   register_evaluator<perpetual_margin_withdraw_evaluator>();
+   register_evaluator<perpetual_order_create_evaluator>();
+   register_evaluator<perpetual_order_cancel_evaluator>();
+   register_evaluator<perpetual_vault_create_evaluator>();
+   register_evaluator<perpetual_vault_update_evaluator>();
+   register_evaluator<perpetual_vault_deposit_evaluator>();
+   register_evaluator<perpetual_vault_withdraw_evaluator>();
 }
 
 void database::initialize_indexes()
@@ -178,6 +190,12 @@ void database::initialize_indexes()
    add_index< primary_index<samet_fund_index> >();
    add_index< primary_index<credit_offer_index> >();
    add_index< primary_index<credit_deal_index> >();
+   add_index< primary_index<perpetual_market_index> >();
+   add_index< primary_index<perpetual_position_index> >();
+   add_index< primary_index<perpetual_order_index> >();
+   add_index< primary_index<perpetual_cross_margin_index> >();
+   add_index< primary_index<perpetual_vault_index> >();
+   add_index< primary_index<perpetual_vault_share_index> >();
 
    //Implementation object indexes
    add_index< primary_index<transaction_index                             > >();

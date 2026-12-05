@@ -1,0 +1,6 @@
+// Native perpetual futures (BSIP-0090 draft).
+// 2028-06-01 00:00:00 UTC. Activation time is a proposal; shareholders set the final value.
+#ifndef HARDFORK_PERPETUAL_TIME
+#define HARDFORK_PERPETUAL_TIME (fc::time_point_sec( 1843430400 ))
+#define HARDFORK_PERPETUAL_PASSED(now) (now >= HARDFORK_PERPETUAL_TIME)
+#endif

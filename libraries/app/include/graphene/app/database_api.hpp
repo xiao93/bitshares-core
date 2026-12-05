@@ -35,6 +35,7 @@
 #include <graphene/chain/confidential_object.hpp>
 #include <graphene/chain/credit_offer_object.hpp>
 #include <graphene/chain/operation_history_object.hpp>
+#include <graphene/chain/perpetual_object.hpp>
 #include <graphene/chain/samet_fund_object.hpp>
 #include <graphene/chain/ticket_object.hpp>
 #include <graphene/chain/worker_object.hpp>
@@ -1114,6 +1115,38 @@ class database_api
             const optional<credit_deal_id_type>& start_id = optional<credit_deal_id_type>() )const;
       /// @}
 
+      ///////////////////////
+      // Perpetual futures //
+      ///////////////////////
+
+      /// List perpetual markets in id order. Limit defaults to @a api_limit_get_perpetuals.
+      vector<perpetual_market_object> list_perpetual_markets(
+            const optional<uint32_t>& limit = optional<uint32_t>(),
+            const optional<perpetual_market_id_type>& start_id = optional<perpetual_market_id_type>() )const;
+
+      /// Positions owned directly by an account (not vault positions).
+      vector<perpetual_position_object> get_perpetual_positions_by_account(
+            const std::string& account_name_or_id,
+            const optional<uint32_t>& limit = optional<uint32_t>(),
+            const optional<perpetual_position_id_type>& start_id = optional<perpetual_position_id_type>() )const;
+
+      /// Open orders on one perpetual market.
+      vector<perpetual_order_object> get_perpetual_orders_by_market(
+            const std::string& market_symbol_or_id,
+            const optional<uint32_t>& limit = optional<uint32_t>(),
+            const optional<perpetual_order_id_type>& start_id = optional<perpetual_order_id_type>() )const;
+
+      /// List HLP and custom vaults in id order.
+      vector<perpetual_vault_object> list_perpetual_vaults(
+            const optional<uint32_t>& limit = optional<uint32_t>(),
+            const optional<perpetual_vault_id_type>& start_id = optional<perpetual_vault_id_type>() )const;
+
+      /// Share balances of one vault.
+      vector<perpetual_vault_share_object> get_perpetual_vault_shares(
+            const std::string& vault_id,
+            const optional<uint32_t>& limit = optional<uint32_t>(),
+            const optional<perpetual_vault_share_id_type>& start_id = optional<perpetual_vault_share_id_type>() )const;
+
 
       ///////////////
       // Witnesses //
@@ -1565,6 +1598,13 @@ FC_API(graphene::app::database_api,
    (get_credit_deals_by_borrower)
    (get_credit_deals_by_debt_asset)
    (get_credit_deals_by_collateral_asset)
+
+   // Perpetual futures
+   (list_perpetual_markets)
+   (get_perpetual_positions_by_account)
+   (get_perpetual_orders_by_market)
+   (list_perpetual_vaults)
+   (get_perpetual_vault_shares)
 
    // Witnesses
    (get_witnesses)

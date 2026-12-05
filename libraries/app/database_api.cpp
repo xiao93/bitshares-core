@@ -2164,6 +2164,80 @@ vector<credit_deal_object> database_api::get_credit_deals_by_collateral_asset(
                                   idx, limit, start_id, asset_type );
 }
 
+namespace {
+
+perpetual_market_id_type perpetual_market_from_string( const database& db, const std::string& symbol_or_id )
+{
+   try
+   {
+      const auto id = fc::json::from_string( "\"" + symbol_or_id + "\"" ).as<perpetual_market_id_type>( 2 );
+      FC_ASSERT( db.find( id ) != nullptr );
+      return id;
+   }
+   catch( const fc::exception& )
+   {
+      const auto& idx = db.get_index_type<perpetual_market_index>().indices().get<by_perp_market_symbol>();
+      const auto itr = idx.find( symbol_or_id );
+      FC_ASSERT( itr != idx.end(), "No perpetual market named ${s}", ("s", symbol_or_id) );
+      return itr->get_id();
+   }
+}
+
+} // namespace
+
+vector<perpetual_market_object> database_api::list_perpetual_markets(
+            const optional<uint32_t>& limit,
+            const optional<perpetual_market_id_type>& start_id )const
+{
+   const auto& idx = my->_db.get_index_type<perpetual_market_index>().indices().get<by_id>();
+   return my->get_objects_by_x< perpetual_market_object, perpetual_market_id_type >(
+         &application_options::api_limit_get_perpetuals, idx, limit, start_id );
+}
+
+vector<perpetual_position_object> database_api::get_perpetual_positions_by_account(
+            const std::string& account_name_or_id,
+            const optional<uint32_t>& limit,
+            const optional<perpetual_position_id_type>& start_id )const
+{
+   const account_id_type account = my->get_account_from_string( account_name_or_id )->get_id();
+   const auto& idx = my->_db.get_index_type<perpetual_position_index>().indices().get<by_perp_position_owner>();
+   return my->get_objects_by_x< perpetual_position_object, perpetual_position_id_type >(
+         &application_options::api_limit_get_perpetuals, idx, limit, start_id,
+         uint8_t( perpetual_owner_account ), object_id_type( account ) );
+}
+
+vector<perpetual_order_object> database_api::get_perpetual_orders_by_market(
+            const std::string& market_symbol_or_id,
+            const optional<uint32_t>& limit,
+            const optional<perpetual_order_id_type>& start_id )const
+{
+   const auto market = perpetual_market_from_string( my->_db, market_symbol_or_id );
+   const auto& idx = my->_db.get_index_type<perpetual_order_index>().indices().get<by_perp_order_market>();
+   return my->get_objects_by_x< perpetual_order_object, perpetual_order_id_type >(
+         &application_options::api_limit_get_perpetuals, idx, limit, start_id, market );
+}
+
+vector<perpetual_vault_object> database_api::list_perpetual_vaults(
+            const optional<uint32_t>& limit,
+            const optional<perpetual_vault_id_type>& start_id )const
+{
+   const auto& idx = my->_db.get_index_type<perpetual_vault_index>().indices().get<by_id>();
+   return my->get_objects_by_x< perpetual_vault_object, perpetual_vault_id_type >(
+         &application_options::api_limit_get_perpetuals, idx, limit, start_id );
+}
+
+vector<perpetual_vault_share_object> database_api::get_perpetual_vault_shares(
+            const std::string& vault_id,
+            const optional<uint32_t>& limit,
+            const optional<perpetual_vault_share_id_type>& start_id )const
+{
+   const auto id = fc::json::from_string( "\"" + vault_id + "\"" ).as<perpetual_vault_id_type>( 2 );
+   FC_ASSERT( my->_db.find( id ) != nullptr, "No such vault" );
+   const auto& idx = my->_db.get_index_type<perpetual_vault_share_index>().indices().get<by_perp_share_vault>();
+   return my->get_objects_by_x< perpetual_vault_share_object, perpetual_vault_share_id_type >(
+         &application_options::api_limit_get_perpetuals, idx, limit, start_id, id );
+}
+
 
 //////////////////////////////////////////////////////////////////////
 //                                                                  //

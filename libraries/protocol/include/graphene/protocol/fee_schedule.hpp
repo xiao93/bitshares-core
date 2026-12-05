@@ -167,6 +167,53 @@ namespace graphene { namespace protocol {
          return htlc_extend_operation_fee_dummy;
       }
    };
+
+   /// Fee parameters introduced by a hardfork fall back to the compiled defaults until the
+   /// committee writes them into the on-chain fee schedule.
+   template<typename Op>
+   class hardfork_default_fee_helper
+   {
+     public:
+      const typename Op::fee_params_t& cget( const fee_parameters::flat_set_type& parameters )const
+      {
+         const auto itr = parameters.find( typename Op::fee_params_t() );
+         if( itr != parameters.end() )
+            return itr->template get<typename Op::fee_params_t>();
+         static typename Op::fee_params_t dummy;
+         return dummy;
+      }
+   };
+
+   template<> class fee_helper<perpetual_market_create_operation>
+      : public hardfork_default_fee_helper<perpetual_market_create_operation> {};
+   template<> class fee_helper<perpetual_market_update_operation>
+      : public hardfork_default_fee_helper<perpetual_market_update_operation> {};
+   template<> class fee_helper<perpetual_margin_deposit_operation>
+      : public hardfork_default_fee_helper<perpetual_margin_deposit_operation> {};
+   template<> class fee_helper<perpetual_margin_withdraw_operation>
+      : public hardfork_default_fee_helper<perpetual_margin_withdraw_operation> {};
+   template<> class fee_helper<perpetual_order_create_operation>
+      : public hardfork_default_fee_helper<perpetual_order_create_operation> {};
+   template<> class fee_helper<perpetual_order_cancel_operation>
+      : public hardfork_default_fee_helper<perpetual_order_cancel_operation> {};
+   template<> class fee_helper<perpetual_vault_create_operation>
+      : public hardfork_default_fee_helper<perpetual_vault_create_operation> {};
+   template<> class fee_helper<perpetual_vault_update_operation>
+      : public hardfork_default_fee_helper<perpetual_vault_update_operation> {};
+   template<> class fee_helper<perpetual_vault_deposit_operation>
+      : public hardfork_default_fee_helper<perpetual_vault_deposit_operation> {};
+   template<> class fee_helper<perpetual_vault_withdraw_operation>
+      : public hardfork_default_fee_helper<perpetual_vault_withdraw_operation> {};
+   template<> class fee_helper<perpetual_fill_operation>
+      : public hardfork_default_fee_helper<perpetual_fill_operation> {};
+   template<> class fee_helper<perpetual_funding_operation>
+      : public hardfork_default_fee_helper<perpetual_funding_operation> {};
+   template<> class fee_helper<perpetual_liquidation_operation>
+      : public hardfork_default_fee_helper<perpetual_liquidation_operation> {};
+   template<> class fee_helper<perpetual_adl_operation>
+      : public hardfork_default_fee_helper<perpetual_adl_operation> {};
+   template<> class fee_helper<perpetual_bankruptcy_operation>
+      : public hardfork_default_fee_helper<perpetual_bankruptcy_operation> {};
    /**
     *  @brief contains all of the parameters necessary to calculate the fee for any operation
     */

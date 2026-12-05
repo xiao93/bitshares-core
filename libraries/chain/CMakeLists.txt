@@ -17,6 +17,7 @@ if( GRAPHENE_DISABLE_UNITY_BUILD )
         db_notify.cpp
         db_update.cpp
         db_witness_schedule.cpp
+        db_perpetual.cpp
       )
    message( STATUS "Graphene database unity build disabled" )
 else( GRAPHENE_DISABLE_UNITY_BUILD )
@@ -40,6 +41,8 @@ add_library( graphene_chain
              liquidity_pool_evaluator.cpp
              samet_fund_evaluator.cpp
              credit_offer_evaluator.cpp
+             perpetual_evaluator.cpp
+             perpetual_engine.cpp
              balance_evaluator.cpp
              account_evaluator.cpp
              assert_evaluator.cpp

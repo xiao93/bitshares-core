@@ -37,6 +37,7 @@
 #include <graphene/protocol/liquidity_pool.hpp>
 #include <graphene/protocol/market.hpp>
 #include <graphene/protocol/proposal.hpp>
+#include <graphene/protocol/perpetual.hpp>
 #include <graphene/protocol/samet_fund.hpp>
 #include <graphene/protocol/ticket.hpp>
 #include <graphene/protocol/transfer.hpp>
@@ -130,7 +131,22 @@ namespace graphene { namespace protocol {
             /* 74 */ credit_deal_expired_operation,   // VIRTUAL
             /* 75 */ liquidity_pool_update_operation,
             /* 76 */ credit_deal_update_operation,
-            /* 77 */ limit_order_update_operation
+            /* 77 */ limit_order_update_operation,
+            /* 78 */ perpetual_market_create_operation,
+            /* 79 */ perpetual_market_update_operation,
+            /* 80 */ perpetual_margin_deposit_operation,
+            /* 81 */ perpetual_margin_withdraw_operation,
+            /* 82 */ perpetual_order_create_operation,
+            /* 83 */ perpetual_order_cancel_operation,
+            /* 84 */ perpetual_vault_create_operation,
+            /* 85 */ perpetual_vault_update_operation,
+            /* 86 */ perpetual_vault_deposit_operation,
+            /* 87 */ perpetual_vault_withdraw_operation,
+            /* 88 */ perpetual_fill_operation,            // VIRTUAL
+            /* 89 */ perpetual_funding_operation,         // VIRTUAL
+            /* 90 */ perpetual_liquidation_operation,     // VIRTUAL
+            /* 91 */ perpetual_adl_operation,             // VIRTUAL
+            /* 92 */ perpetual_bankruptcy_operation       // VIRTUAL
          >;
 
    /**
